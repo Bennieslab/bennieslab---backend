@@ -65,6 +65,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/models/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/stickie/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/releases/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/media/image").permitAll()
                         .requestMatchers("/images/**").permitAll()
                         .anyRequest().hasAuthority("ADMIN")
                 )

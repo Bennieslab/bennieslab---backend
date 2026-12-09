@@ -40,10 +40,17 @@ public class FileUploadController {
 
     @PostMapping("/thumbnail")
     public ResponseEntity<?> uploadThumbnail(@RequestParam("file") MultipartFile file) {
+        return handleImageUpload(file, FileStorageService.IMAGE_SUBDIRECTORY, "thumbnails");
+    }
+
+    @PostMapping("/image")
+    public ResponseEntity<?> uploadContentImage(@RequestParam("file") MultipartFile file) {
+        return handleImageUpload(file, FileStorageService.CONTENT_IMAGE_SUBDIRECTORY, "inline images");
+    }
+
+    private ResponseEntity<?> handleImageUpload(MultipartFile file, String subdirectory, String label) {
         if (file.isEmpty()) {
-            Map<String, String> errorResponse = new HashMap<>();
-            errorResponse.put("message", "File cannot be empty.");
-            return ResponseEntity.badRequest().body(errorResponse);
+            return ResponseEntity.badRequest().body(Map.of("message", "File cannot be empty."));
         }
 
         String originalFilename = file.getOriginalFilename();
@@ -54,21 +61,22 @@ public class FileUploadController {
         boolean validMime = contentType != null && ALLOWED_IMAGE_MIME_TYPES.contains(contentType.toLowerCase(Locale.ROOT));
 
         if (!validExtension || !validMime) {
-            Map<String, String> errorResponse = new HashMap<>();
-            errorResponse.put("message", "Only valid image files (.jpg, .jpeg, .png, .webp, .gif) are accepted for thumbnails.");
-            return ResponseEntity.badRequest().body(errorResponse);
+            return ResponseEntity.badRequest().body(Map.of(
+                    "message",
+                    "Only valid image files (.jpg, .jpeg, .png, .webp, .gif) are accepted for " + label + "."
+            ));
         }
 
         try {
-            String fileUrl = fileStorageService.storeFile(file);
-            Map<String, String> response = new HashMap<>();
-            response.put("message", "File uploaded successfully!");
-            response.put("fileUrl", fileUrl);
-            return ResponseEntity.ok(response);
+            String fileUrl = fileStorageService.storeFile(file, subdirectory);
+            return ResponseEntity.ok(Map.of(
+                    "message", "File uploaded successfully!",
+                    "fileUrl", fileUrl
+            ));
         } catch (IOException ex) {
-            Map<String, String> errorResponse = new HashMap<>();
-            errorResponse.put("message", "Could not upload file: " + ex.getMessage());
-            return ResponseEntity.status(500).body(errorResponse);
+            return ResponseEntity.status(500).body(Map.of(
+                    "message", "Could not upload file: " + ex.getMessage()
+            ));
         }
     }
 

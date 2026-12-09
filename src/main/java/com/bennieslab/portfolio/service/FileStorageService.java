@@ -42,11 +42,20 @@ public class FileStorageService {
     @Value("${aws.secret-access-key}")
     private String secretKey;
 
-    private static final String IMAGE_SUBDIRECTORY = "thumbnails/";
+    public static final String IMAGE_SUBDIRECTORY = "thumbnails/";
+    public static final String CONTENT_IMAGE_SUBDIRECTORY = "images/";
     public static final String MODEL_SUBDIRECTORY = "models/";
 
     private S3Client buildS3Client() {
         return S3Client.builder()
+                .region(Region.US_EAST_1)
+                .endpointOverride(URI.create(endpointUrl))
+                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)))
+                .build();
+    }
+
+    private S3Presigner buildS3Presigner() {
+        return S3Presigner.builder()
                 .region(Region.US_EAST_1)
                 .endpointOverride(URI.create(endpointUrl))
                 .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)))
@@ -76,8 +85,9 @@ public class FileStorageService {
 
             PutObjectRequest putObjectRequest = PutObjectRequest.builder()
                     .bucket(bucketName)
-                    .key(uniqueFileName) 
-                    .contentType(file.getContentType()) 
+                    .key(uniqueFileName)
+                    .contentType(file.getContentType())
+                    .cacheControl("public, max-age=31536000, immutable")
                     .build();
 
             s3Client.putObject(putObjectRequest, RequestBody.fromInputStream(file.getInputStream(), file.getSize()));
@@ -117,29 +127,27 @@ public class FileStorageService {
             return fileKey;
         }
 
-        try (S3Presigner presigner = S3Presigner.builder()
-                .region(Region.US_EAST_1) 
-                .endpointOverride(URI.create(endpointUrl)) 
-                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)))
-                .build()) {
-
-            GetObjectRequest getObjectRequest = GetObjectRequest.builder()
-                    .bucket(bucketName)
-                    .key(fileKey)
-                    .build();
-
-            GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
-                    .getObjectRequest(getObjectRequest)
-                    .signatureDuration(Duration.ofMinutes(10)) 
-                    .build();
-
-            PresignedGetObjectRequest presignedRequest = presigner.presignGetObject(presignRequest);
-            return presignedRequest.url().toString(); 
+        try (S3Presigner presigner = buildS3Presigner()) {
+            return presignGetUrl(presigner, fileKey);
         } catch (S3Exception e) {
-
             System.err.println("Error generating pre-signed URL for key " + fileKey + ": " + e.getMessage());
-            return null; 
+            return null;
         }
+    }
+
+    private String presignGetUrl(S3Presigner presigner, String fileKey) {
+        GetObjectRequest getObjectRequest = GetObjectRequest.builder()
+                .bucket(bucketName)
+                .key(fileKey)
+                .build();
+
+        GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
+                .getObjectRequest(getObjectRequest)
+                .signatureDuration(Duration.ofMinutes(10))
+                .build();
+
+        PresignedGetObjectRequest presignedRequest = presigner.presignGetObject(presignRequest);
+        return presignedRequest.url().toString();
     }
 
     /**
@@ -158,7 +166,8 @@ public class FileStorageService {
         List<MediaFileDto> files = new ArrayList<>();
         String nextToken = null;
 
-        try (S3Client s3Client = buildS3Client()) {
+        try (S3Client s3Client = buildS3Client();
+             S3Presigner presigner = buildS3Presigner()) {
             ListObjectsV2Request.Builder requestBuilder = ListObjectsV2Request.builder()
                     .bucket(bucketName)
                     .prefix(prefix)
@@ -173,7 +182,7 @@ public class FileStorageService {
             for (S3Object object : response.contents()) {
                 files.add(new MediaFileDto(
                         object.key(),
-                        getPresignedUrl(object.key()),
+                        presignGetUrl(presigner, object.key()),
                         object.size(),
                         object.lastModified(),
                         category
@@ -193,6 +202,7 @@ public class FileStorageService {
     private String resolvePrefix(String category) {
         if ("models".equals(category)) return MODEL_SUBDIRECTORY;
         if ("thumbnails".equals(category)) return IMAGE_SUBDIRECTORY;
+        if ("images".equals(category)) return CONTENT_IMAGE_SUBDIRECTORY;
         throw new IllegalArgumentException("Unknown media category: " + category);
     }
 
